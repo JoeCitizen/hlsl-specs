@@ -136,10 +136,16 @@ declare float @dx.op.tertiary.f32(i32, float, float, float)    ; Fma(a,b,c), opc
   and so on) apply as for other element-wise operations.
 * No new opcode, metadata or shader feature flag. The `float` overload doesn't
   set the double-precision flags.
-* **Denormals:** the inputs and the result follow the module's 32-bit denormal
-  mode, as for other 32-bit floating-point operations. The intermediate product
-  is neither rounded nor flushed. With `-denorm preserve`, the operation is
-  exactly IEEE 754 `fusedMultiplyAdd`.
+* **Denormals and special values:** the inputs and the result follow the
+  module's 32-bit denormal mode, as for other 32-bit floating-point operations.
+  The intermediate product is neither rounded nor flushed. With
+  `-denorm preserve`, the operation is exactly IEEE 754 `fusedMultiplyAdd` for
+  finite values. Infinities, NaNs and signed zeros follow the same D3D
+  floating-point rules as other 32-bit arithmetic. An implementation may apply
+  simplifications that are exact for all finite inputs, for example
+  `fma(a, b, 0.0)` → `a * b` (which differs only in the sign of a zero result).
+  The guarantee that matters is the single rounding of `a * b + c` for finite
+  values.
 * Constant folding must fold with a single rounding (for example, LLVM
   `APFloat::fusedMultiplyAdd`).
 
@@ -214,8 +220,8 @@ None. The operation needs no new shader feature flag.
     against a reference `fusedMultiplyAdd`;
   * intermediate overflow: `fma(FLT_MAX, 2.0, -FLT_MAX)` is `FLT_MAX` when
     fused, and `+inf` when unfused;
-  * special values: infinities, NaNs, `0 * inf + c` is NaN, signed zeros (an
-    exact zero result is `+0` in round-to-nearest-even);
+  * special values (infinities, NaNs, signed zeros), checked against the D3D
+    floating-point rules for 32-bit arithmetic rather than strict IEEE 754;
   * denormal inputs and results under each `-denorm` mode.
 
 ## Alternatives considered
@@ -250,11 +256,9 @@ None. The operation needs no new shader feature flag.
 
 ## Prototype
 
-A prototype implementation is in a fork of DirectXShaderCompiler:
-[`b1c128092`](https://github.com/JoeCitizen/DirectXShaderCompiler/commit/b1c128092)
-and
-[`c080c0224`](https://github.com/JoeCitizen/DirectXShaderCompiler/commit/c080c0224).
-It covers:
+A prototype implementation is in a fork of DirectXShaderCompiler, commit
+[`027bb1cf5`](https://github.com/JoeCitizen/DirectXShaderCompiler/commit/027bb1cf5)
+on branch `user/jackell/fma32`. It covers:
 * the HLSL overloads, gated on the current preview shader model;
 * the `f32` overload of `Fma`;
 * the validation rule;
