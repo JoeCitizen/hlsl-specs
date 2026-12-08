@@ -253,6 +253,11 @@ implementation's `SampleLevel` does, `GatherLevel` must do the same. See
 
 `L` may be negative, larger than the number of levels, infinite or NaN. The
 level selected for each such value is the level `SampleLevel` selects for it.
+Huge and infinite values aren't special: the clamps apply to them as to any
+other value, and the fixed-point conversion saturates (D3D11.3 3.2.4.1). So
+without clamps, `+INF` and any value beyond the last level select the view's
+least detailed level, and `-INF` its most detailed. A NaN `L` selects whatever
+level the implementation's `SampleLevel` selects for it.
 
 The level depends only on the value of `L`. A `GatherLevel` whose `LOD` is the
 literal constant 0.0 selects the same level as one whose `LOD` evaluates to 0.0
@@ -814,8 +819,9 @@ explicit-LOD gather where one exists, such as the SPIR-V mapping
 
 A prototype of these execution tests, with every expectation taken from a CPU
 model of this specification, runs on WARP with dynamic code allowed and
-prohibited. It led to three clarifications here: the `GatherCmpLevel` channel
-forms, footprint precision near texel boundaries, and reference quantization.
+prohibited. It led to four clarifications here: the `GatherCmpLevel` channel
+forms, footprint precision near texel boundaries, reference quantization, and
+saturation of huge and infinite LODs.
 
 Each execution test runs in compute and pixel shaders and in at least one other
 stage, and is skipped when `GatherLevelSupported` is `FALSE`. Unless stated
@@ -832,7 +838,7 @@ otherwise:
 |---|---|
 | `GatherLevel::Caps` | `CheckFeatureSupport` is consistent with the supported shader model. `GatherRawLevel` is usable only with `AdvancedTextureOpsSupported`. |
 | `GatherLevel::ExactLevels` | Every level of mip chains of several sizes, including non-power-of-two and 1-texel levels, at integer LODs: the level is `MostDetailedMip + L`, and the footprint and order are those of `Gather`. |
-| `GatherLevel::Rounding` | Fractional LODs including `n + 0.5` and values 1/256 either side of it, and negative, large, infinite and NaN LODs: the level equals that of point `SampleLevel`, and is `floor(L + 0.5)` where no clamp applies. |
+| `GatherLevel::Rounding` | Fractional LODs including `n + 0.5` and values 1/256 either side of it, and negative, large, infinite and NaN LODs: the level equals that of point `SampleLevel`, and is `floor(L + 0.5)` where no clamp applies. Huge values either side of 2^23, `FLT_MAX` and infinities saturate, with and without `MinLOD`/`MaxLOD`. |
 | `GatherLevel::LiteralLOD` | A literal 0.0 (and other constant) LOD gives the same results as the same LOD computed at run time, with sampler bias, `MinLOD` and view clamps that move LOD 0. |
 | `GatherLevel::FilterIndependence` | Point, linear, anisotropic, minimum and maximum filters on the same sampler give identical results. |
 | `GatherLevel::SamplerLODState` | `MipLODBias` (positive, negative, fractional), integer and fractional `MinLOD`/`MaxLOD`, and `MinLOD > MaxLOD`: the level equals point `SampleLevel`'s. |
