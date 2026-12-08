@@ -222,7 +222,10 @@ None. The operation needs no new shader feature flag.
     fused, and `+inf` when unfused;
   * special values (infinities, NaNs, signed zeros), checked against the D3D
     floating-point rules for 32-bit arithmetic rather than strict IEEE 754;
-  * denormal inputs and results under each `-denorm` mode.
+  * denormal inputs and results under each `-denorm` mode, including a
+    denormal intermediate product with a normal result:
+    `fma(2^-70, 2^-70, 2^-120)` is `2^-120 + 2^-140` (`0x03800008`) in every
+    mode, and `0x03800000` if the product is flushed.
 
 ## Alternatives considered
 
