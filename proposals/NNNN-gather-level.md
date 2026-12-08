@@ -279,10 +279,9 @@ get identical results on every implementation.
 
 #### Footprint
 
-At the selected level `M`, `GatherLevel` reads the same four texels that
-`Gather` would read if `M` were the only level in the view (D3D11.3 functional
-spec, 22.4.2). They are the four texels that bilinear filtering would use at
-level `M`.
+At the selected level `M`, `GatherLevel` reads the four texels that bilinear
+filtering would use at level `M`. These are the texels that `Gather` would read
+if `M` were the only level in the view (D3D11.3 functional spec, 22.4.2).
 
 For a 2D location `(u, v)` in normalized coordinates, with level `M` of size
 `W_M x H_M`:
@@ -293,11 +292,12 @@ i0 = floor(a)             j0 = floor(b)
 i1 = i0 + 1               j1 = j0 + 1
 ```
 
-The texel address computation uses the same fixed-point precision as `Gather`:
-the scaled coordinates are converted to fixed point, with at least 8 fractional
-bits, before the integer parts are taken. A location within that precision of a
-texel boundary therefore selects the footprint that `Gather` would select, not
-the one an exact floating-point `floor` would give.
+The texel address computation has the precision `Gather` has: the scaled
+coordinates are converted to fixed point, with at least 8 fractional bits and
+the float-to-fixed tolerance of D3D11.3 3.2.4.1, before the integer parts are
+taken. So a location within one fixed-point step of a texel boundary may select
+either footprint origin on that axis, as it may for `Gather`. Elsewhere the
+footprint is exactly as above.
 
 Each of the four texel addresses is then resolved with the sampler's address
 mode for its axis, at level `M`'s dimensions. `WRAP`, `MIRROR`, `CLAMP`,
@@ -321,11 +321,14 @@ That is `(-,+)`, `(+,+)`, `(+,-)`, `(-,-)` around the location.
   mapping and converted to the return type exactly as for `Gather`. In
   particular, 32-bit floating-point denormals are preserved as `Gather`
   preserves them, although point sampling may flush them.
-* **`GatherCmpLevel`** and its channel forms compare `CompareValue` against the
-  selected channel of each texel with the sampler's comparison function,
-  exactly as `GatherCmp` does. Each result is 1.0 or 0.0, except at cube
-  corners, where `GatherCmp` may synthesize intermediate values for the missing
-  texel.
+* **`GatherCmpLevel`** and **`GatherCmpLevelRed`** compare `CompareValue`
+  against channel 0 of each texel with the sampler's comparison function,
+  exactly as `GatherCmp` does. Comparison gathers are defined on
+  single-component formats, so **`GatherCmpLevelGreen`**,
+  **`GatherCmpLevelBlue`** and **`GatherCmpLevelAlpha`** return what
+  `GatherCmpGreen`, `GatherCmpBlue` and `GatherCmpAlpha` return at level `M`.
+  Each result is 1.0 or 0.0, except at cube corners, where `GatherCmp` may
+  synthesize intermediate values for the missing texel.
 * **`GatherRawLevel`** returns a raw, bitwise copy of each texel element,
   exactly as `GatherRaw` does.
 
@@ -728,23 +731,23 @@ r.w = FetchPoint(T, P, m, base + int2(0, 0));     // (i0, j0)
 if (!ok) r = OutOfBoundsResult();
 ```
 
-The emulation is exact only if every step matches what the device's own
-`Gather` and `SampleLevel` do:
+The emulation conforms only if:
 
 * **`SelectLevel` must reproduce the device's point `SampleLevel` level
   selection exactly,** including its handling of fractional clamps and NaN. The
   level sizes the footprint, so fetching with the hardware's own level selection
   doesn't correct a wrong `m`.
-* **`Quantize` must reproduce the fixed-point precision** of the device's
-  `Gather` texel addressing, so that locations near texel boundaries select the
-  same footprint.
+* **`Quantize` converts to fixed point with at least 8 fractional bits.** Near
+  a texel boundary either footprint origin is allowed (see
+  [Footprint](#footprint)), so it needn't match `Gather`'s precision exactly.
 * **`FetchPoint` returns one texel of level `m`** with the sampler's address
   mode and border colour applied, and the values converted as `Gather` converts
   them. A point fetch through `P` at the texel centre does this where point
   sampling preserves the format's values, including 32-bit float denormals.
   Otherwise, `Load` the texel and apply the address modes in the shader.
 * **`GatherCmpLevel`** compares the four values with the sampler's comparison
-  function. **`GatherRawLevel`** uses raw loads.
+  function, after quantizing `CompareValue` to the format's precision and range
+  as `GatherCmp` does (D3D11.3 22.4.19). **`GatherRawLevel`** uses raw loads.
 * **Cube textures** need `Gather`'s face, edge and corner rules, including the
   corner synthesis, as an emulated cube `Gather` does.
 * **`Status`** reports full residency only if all four fetches were fully
@@ -809,6 +812,11 @@ explicit-LOD gather where one exists, such as the SPIR-V mapping
   driver caps plumbing; debug layer tests for the creation-time message.
 * **Execution:** the HLK tests below, on hardware and on WARP.
 
+A prototype of these execution tests, with every expectation taken from a CPU
+model of this specification, runs on WARP with dynamic code allowed and
+prohibited. It led to three clarifications here: the `GatherCmpLevel` channel
+forms, footprint precision near texel boundaries, and reference quantization.
+
 Each execution test runs in compute and pixel shaders and in at least one other
 stage, and is skipped when `GatherLevelSupported` is `FALSE`. Unless stated
 otherwise:
@@ -829,11 +837,11 @@ otherwise:
 | `GatherLevel::FilterIndependence` | Point, linear, anisotropic, minimum and maximum filters on the same sampler give identical results. |
 | `GatherLevel::SamplerLODState` | `MipLODBias` (positive, negative, fractional), integer and fractional `MinLOD`/`MaxLOD`, and `MinLOD > MaxLOD`: the level equals point `SampleLevel`'s. |
 | `GatherLevel::ViewLODState` | `MostDetailedMip`, `MipLevels`, integer and fractional `ResourceMinLODClamp`, alone and combined with sampler clamps. A clamp beyond the last level returns the out-of-bounds result. |
-| `GatherLevel::Footprint` | Locations on texel centres, texel edges and shared corners, at sub-texel offsets, and within one fixed-point step either side of texel boundaries, at each level: the footprint equals `Gather`'s on a view whose most detailed mip is `M`. |
+| `GatherLevel::Footprint` | Locations on texel centres, texel edges and shared corners, at sub-texel offsets, and within one fixed-point step either side of texel boundaries, at each level: away from boundaries the footprint is the defined one and equals `Gather`'s on a view whose most detailed mip is `M`; within one step of a boundary it is either footprint the precision allows. |
 | `GatherLevel::AddressModes` | `WRAP`, `MIRROR`, `CLAMP`, `BORDER` (float and integer border colours) and `MIRROR_ONCE`, at the edges and corners of each level, including 1-texel levels and locations several texture widths outside. |
 | `GatherLevel::Values` | 32-bit float denormals, signed zeros, infinities and NaNs in the texels are returned as `Gather` returns them. |
 | `GatherLevel::Channels` | Red, green, blue, alpha and unsuffixed, with SRV component mappings including constants. |
-| `GatherLevel::Comparison` | Every comparison function, at several levels, on every format with `SHADER_GATHER_COMPARISON` support. |
+| `GatherLevel::Comparison` | Every comparison function, at several levels, on every format with `SHADER_GATHER_COMPARISON` support, with references that quantize to a texel's value or its neighbour's. |
 | `GatherLevel::Raw` | `R16_UINT`, `R32_UINT` and `R32G32_UINT` views (including castable aliases), with point and linear samplers, at several levels. |
 | `GatherLevel::Cube` | Every face, edges and corners, at several levels, for `TextureCube` and `TextureCubeArray`, for `GatherLevel*` and `GatherCmpLevel*`. The reference is `Gather`/`GatherCmp` on a view whose most detailed mip is `M` (WARP for corner synthesis), not four point samples. |
 | `GatherLevel::Arrays` | Array index rounding and clamping for `Texture2DArray` and `TextureCubeArray`. |
